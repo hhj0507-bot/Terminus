@@ -1,0 +1,91 @@
+# Build the Terminus demo as an installable ipa
+name: Terminus demo
+
+on:
+  push:
+    branches: [demo-build]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select newest Xcode
+        run: |
+          newest=$(ls -d /Applications/Xcode*.app | sort -V | tail -1)
+          sudo xcode-select -s "$newest"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Build Demo (unsigned)
+        run: |
+          set -o pipefail
+          SDK=$(xcrun --sdk iphoneos --show-sdk-version)
+          DT=27.0
+          case "$SDK" in 27*|28*|29*) ;; *) DT=26.0 ;; esac
+          echo "sdk=$SDK deployment=$DT"
+          xcodebuild -project demo/Demo.xcodeproj -target Demo -configuration Release \
+            -sdk iphoneos ARCHS=arm64e ONLY_ACTIVE_ARCH=NO \
+            IPHONEOS_DEPLOYMENT_TARGET=$DT \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            CONFIGURATION_BUILD_DIR="$PWD/build/out" build 2>&1 | tee /tmp/build.log
+
+      - name: Package and sign
+        continue-on-error: true
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          ls -la build/out || true
+          [ -d build/out/Demo.app ] || exit 1
+          rm -rf /tmp/pkg && mkdir -p /tmp/pkg/Payload
+          cp -R build/out/Demo.app /tmp/pkg/Payload/
+          mkdir -p build/export
+          cd /tmp/pkg && zip -qry "$GITHUB_WORKSPACE/build/export/Terminus-Demo-unsigned.ipa" Payload
+          brew install ldid >/dev/null 2>&1 || true
+          command -v ldid || exit 0
+          cat > /tmp/ent.plist <<'PL'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+          <key>application-identifier</key><string>TROLLTROLL.com.forcequit.demo</string>
+          <key>com.apple.developer.team-identifier</key><string>TROLLTROLL</string>
+          <key>keychain-access-groups</key><array><string>TROLLTROLL.com.forcequit.demo</string><string>com.apple.token</string></array>
+          <key>platform-application</key><true/>
+          <key>com.apple.private.ane.client</key><true/>
+          <key>get-task-allow</key><true/>
+          </dict></plist>
+          PL
+          ldid -S/tmp/ent.plist Payload/Demo.app
+          zip -qry "$GITHUB_WORKSPACE/build/export/Terminus-Demo-signed.ipa" Payload
+          ls -la "$GITHUB_WORKSPACE/build/export"
+
+      - name: Publish
+        if: always()
+        continue-on-error: true
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: demo-${{ github.run_number }}
+          name: Terminus demo ${{ github.run_number }}
+          files: |
+            build/export/*.ipa
+            /tmp/build.log
+
+      - name: Publish outputs as a branch
+        if: always()
+        continue-on-error: true
+        run: |
+          mkdir -p /tmp/out
+          cp /tmp/build.log /tmp/out/ 2>/dev/null || true
+          grep -n 'error:' /tmp/build.log > /tmp/out/errors.txt || echo 'no error lines' > /tmp/out/errors.txt
+          cp build/export/*.ipa /tmp/out/ 2>/dev/null || true
+          cd /tmp/out
+          git init -q .
+          git config user.email ci@local
+          git config user.name ci
+          git add -A
+          git commit -qm "ci output ${{ github.run_number }}" || true
+          git push -q --force "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}" HEAD:ci-out || true
