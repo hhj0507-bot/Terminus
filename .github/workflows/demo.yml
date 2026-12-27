@@ -22,41 +22,24 @@ jobs:
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
 
-      - name: Adapt HOST_VM_INFO64 to the older SDK
-        run: |
-          python3 - <<'PY'
-          import re, pathlib
-          p = pathlib.Path('sources/krw/krw.m')
-          s = p.read_text()
-          # the kernel layout is 0x68 words; the SDK struct is smaller, so carry our own buffer
-          s = s.replace('''_Static_assert(sizeof(vm_statistics64_data_t) == 0x1a0,
-                 "24B156 HOST_VM_INFO64 layout changed");
-  _Static_assert(HOST_VM_INFO64_COUNT == 0x68,
-                 "24B156 HOST_VM_INFO64 count changed");''', '')
-          s = re.sub(r'_Static_assert\(sizeof\(vm_statistics64_data_t\)[^;]*;', '', s)
-          s = re.sub(r'_Static_assert\(HOST_VM_INFO64_COUNT[^;]*;', '', s)
-          s = s.replace('vm_statistics64_data_t stats = {0};',
-                        'struct { uint32_t words[0x68]; } stats = {{0}};')
-          s = s.replace('vm_statistics64_data_t stats;',
-                        'struct { uint32_t words[0x68]; } stats;')
-          s = s.replace('HOST_VM_INFO64_COUNT', '0x68')
-          p.write_text(s)
-          print('patched krw.m')
-          PY
-          grep -n '0x68\|words\[' sources/krw/krw.m | head -10
-
-      - name: Build Demo (unsigned)
+      - name: Patch and build Demo (unsigned)
         run: |
           set -o pipefail
-          SDK=$(xcrun --sdk iphoneos --show-sdk-version)
-          DT=27.0
-          case "$SDK" in 27*|28*|29*) ;; *) DT=26.0 ;; esac
-          echo "sdk=$SDK deployment=$DT"
-          xcodebuild -project demo/Demo.xcodeproj -target Demo -configuration Release \
-            -sdk iphoneos ARCHS=arm64e ONLY_ACTIVE_ARCH=NO \
-            IPHONEOS_DEPLOYMENT_TARGET=$DT \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-            CONFIGURATION_BUILD_DIR="$PWD/build/out" build 2>&1 | tee /tmp/build.log
+          {
+            echo "== patching HOST_VM_INFO64 for the older SDK"
+            perl -0pi -e 's/_Static_assert\(sizeof\(vm_statistics64_data_t\)[^;]*;\s*//g; s/_Static_assert\(HOST_VM_INFO64_COUNT[^;]*;\s*//g; s/vm_statistics64_data_t stats = \{0\};/struct { uint32_t words[0x68]; } stats = {{0}};/g; s/vm_statistics64_data_t stats;/struct { uint32_t words[0x68]; } stats;/g; s/HOST_VM_INFO64_COUNT/0x68/g' sources/krw/krw.m
+            echo "-- leftovers:"
+            grep -n '_Static_assert(sizeof(vm_statistics64_data_t)\|_Static_assert(HOST_VM_INFO64_COUNT' sources/krw/krw.m || echo none
+            SDK=$(xcrun --sdk iphoneos --show-sdk-version)
+            DT=27.0
+            case "$SDK" in 27*|28*|29*) ;; *) DT=26.0 ;; esac
+            echo "sdk=$SDK deployment=$DT"
+            xcodebuild -project demo/Demo.xcodeproj -target Demo -configuration Release \
+              -sdk iphoneos ARCHS=arm64e ONLY_ACTIVE_ARCH=NO \
+              IPHONEOS_DEPLOYMENT_TARGET=$DT \
+              CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+              CONFIGURATION_BUILD_DIR="$PWD/build/out" build
+          } 2>&1 | tee /tmp/build.log
 
       - name: Package and sign
         continue-on-error: true
