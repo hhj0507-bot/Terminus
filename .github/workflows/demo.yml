@@ -22,6 +22,29 @@ jobs:
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
 
+      - name: Adapt HOST_VM_INFO64 to the older SDK
+        run: |
+          python3 - <<'PY'
+          import re, pathlib
+          p = pathlib.Path('sources/krw/krw.m')
+          s = p.read_text()
+          # the kernel layout is 0x68 words; the SDK struct is smaller, so carry our own buffer
+          s = s.replace('''_Static_assert(sizeof(vm_statistics64_data_t) == 0x1a0,
+                 "24B156 HOST_VM_INFO64 layout changed");
+  _Static_assert(HOST_VM_INFO64_COUNT == 0x68,
+                 "24B156 HOST_VM_INFO64 count changed");''', '')
+          s = re.sub(r'_Static_assert\(sizeof\(vm_statistics64_data_t\)[^;]*;', '', s)
+          s = re.sub(r'_Static_assert\(HOST_VM_INFO64_COUNT[^;]*;', '', s)
+          s = s.replace('vm_statistics64_data_t stats = {0};',
+                        'struct { uint32_t words[0x68]; } stats = {{0}};')
+          s = s.replace('vm_statistics64_data_t stats;',
+                        'struct { uint32_t words[0x68]; } stats;')
+          s = s.replace('HOST_VM_INFO64_COUNT', '0x68')
+          p.write_text(s)
+          print('patched krw.m')
+          PY
+          grep -n '0x68\|words\[' sources/krw/krw.m | head -10
+
       - name: Build Demo (unsigned)
         run: |
           set -o pipefail
@@ -55,7 +78,6 @@ jobs:
           <key>com.apple.developer.team-identifier</key><string>TROLLTROLL</string>
           <key>keychain-access-groups</key><array><string>TROLLTROLL.com.forcequit.demo</string><string>com.apple.token</string></array>
           <key>platform-application</key><true/>
-          <key>com.apple.private.ane.client</key><true/>
           <key>get-task-allow</key><true/>
           </dict></plist>
           PL
