@@ -62,6 +62,8 @@ jobs:
           <key>keychain-access-groups</key><array><string>TROLLTROLL.com.forcequit.demo</string><string>com.apple.token</string></array>
           <key>platform-application</key><true/>
           <key>get-task-allow</key><true/>
+          <key>com.apple.ANECompilerService.allow</key><true/>
+          <key>com.apple.ane.iokit-user-access</key><true/>
           </dict></plist>
           PL
           ldid -S/tmp/ent.plist Payload/Demo.app
